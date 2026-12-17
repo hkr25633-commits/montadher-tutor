@@ -1,0 +1,54 @@
+name: Build iOS IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract source archive if uploaded as ZIP
+        run: |
+          if [ ! -f project.yml ]; then
+            unzip -q Montadher-AI-Tutor-iOS.zip -d .
+          fi
+          test -f project.yml
+      - name: Install project generator and offline math renderer
+        run: |
+          brew install xcodegen
+          npm install --no-save --ignore-scripts katex@0.16.22
+          mkdir -p App/Web/katex
+          cp node_modules/katex/dist/katex.min.js node_modules/katex/dist/katex.min.css node_modules/katex/LICENSE App/Web/katex/
+          cp -R node_modules/katex/dist/fonts App/Web/katex/
+      - name: Validate JavaScript
+        run: node --check App/Web/app.js && node --test Tests/*.test.cjs
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Compile device release (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project MontadherAITutor.xcodeproj -scheme MontadherAITutor -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/MontadherAITutor.app dist/Payload/
+          cd dist
+          /usr/bin/zip -qry Montadher-AI-Tutor.ipa Payload
+          shasum -a 256 Montadher-AI-Tutor.ipa > SHA256.txt
+          unzip -t Montadher-AI-Tutor.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Montadher-AI-Tutor-unsigned
+          path: |
+            dist/Montadher-AI-Tutor.ipa
+            dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
